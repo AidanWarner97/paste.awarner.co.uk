@@ -1,0 +1,6 @@
+/apaste
+/data/
+/.env
+*.test
+apaste
+*_test*

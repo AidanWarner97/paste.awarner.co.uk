@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{{.Settings.Name}} | {{if eq .Mode "admin"}}Administration{{else if eq .Mode "paste"}}Paste{{else}}Code, logs &amp; terminal output{{end}}</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body{{if .FullPage}} class="full-page"{{end}}>
+  <header class="hero"><a href="/" class="wordmark">{{.Settings.Name}}</a><p>{{.Settings.Welcome}}</p></header>
+  <nav aria-label="Main navigation"><a href="/">New paste</a><a href="/#terminal">From your terminal</a><a href="/admin">Administration</a></nav>
+  <main>
+  {{if eq .Mode "home"}}
+    <section><div class="section-title"><h1>NEW PASTE</h1><p>No account. No fuss.<br>Just a link to share.</p></div>
+      <div class="panel">
+        <h2>Something worth sharing</h2>
+        <p>Paste code, logs or plain text below. Links are unlisted, not private. Anyone with the link can read them.</p>
+        {{if .Settings.UploadsEnabled}}
+        <form method="post" action="/paste">
+          <label for="text">Your text</label>
+          <textarea id="text" name="text" rows="14" placeholder="$ hello, world" required spellcheck="false"></textarea>
+          <div class="form-footer"><span>Up to {{.Settings.MaxPasteBytes}} bytes &middot; expires after {{.Settings.ExpiryHours}} hours</span><button type="submit">Create paste</button></div>
+        </form>
+        {{else}}<p class="notice" role="status">Uploads are temporarily paused.</p>{{end}}
+      </div>
+    </section>
+    <section id="terminal"><div class="section-title"><h2>FROM YOUR TERMINAL</h2></div>
+      <div class="panel"><h2>Pipe it. Paste it. Share it.</h2><p>No client installation beyond netcat. Send text and get a short, shareable URL back.</p>
+        <pre class="command"><code>{{.Command}}</code></pre>
+        <p>The <code>-N</code> flag closes the sending side after stdin ends (OpenBSD netcat). Other variants can use <code>nc host port</code>: a short idle timeout completes the upload. A NUL byte also ends a TCP paste.</p>
+        <p class="warning">Netcat uploads travel unencrypted. Never upload passwords, access tokens or other secrets. Use HTTPS uploads when transport encryption is needed.</p>
+        <p>The returned URL opens your paste in this theme. Use the Full page button for more space, or <code>/raw/PASTE_ID</code> for plain text and curl.</p>
+      </div>
+    </section>
+  {{else if eq .Mode "paste"}}
+    <section class="wide"><div class="section-title"><h1>YOUR PASTE</h1><p>{{.Paste.Size}} bytes</p></div>
+      <div class="panel paste-panel"><div class="toolbar"><code>{{.Paste.ID}}</code><div class="paste-actions">{{if .FullPage}}<a class="button secondary" href="/{{.Paste.ID}}">Exit full page</a>{{else}}<a class="button secondary" href="/{{.Paste.ID}}?full=1">Full page</a>{{end}}<a class="button secondary" href="/raw/{{.Paste.ID}}">View raw</a></div></div>
+        <p class="muted">Created {{.Paste.Created.Format "02 Jan 2006 15:04 UTC"}} &middot; Expires {{.Paste.Expires.Format "02 Jan 2006 15:04 UTC"}}</p>
+        <pre class="paste"><code>{{.Paste.Text}}</code></pre>
+        <p class="muted">Unlisted, not private. Keep secrets out of pastes.</p>
+      </div>
+    </section>
+  {{else if eq .Mode "setup"}}
+    <section><div class="section-title"><h1>ADMIN SETUP</h1></div><div class="panel">
+      <h2>Set up your administrator</h2><p>Enter the one-time setup token from the server logs and choose a password. The token changes on restart.</p>
+      <form method="post" action="/admin/setup">
+        <label for="token">Setup token</label><input id="token" name="token" type="password" autocomplete="off" required>
+        <label for="password">Admin password (at least 14 bytes)</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="14" maxlength="1024" required>
+        <label for="confirm">Confirm password</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="14" maxlength="1024" required>
+        <button type="submit">Create administrator</button>
+      </form>
+    </div></section>
+  {{else if eq .Mode "login"}}
+    <section><div class="section-title"><h1>ADMIN LOGIN</h1></div><div class="panel">
+      <h2>Welcome back</h2><p>Manage pastes, branding and upload protection.</p>
+      <form method="post" action="/admin/login">
+        <label for="password">Admin password</label>
+        <input id="password" type="password" name="password" autocomplete="current-password" maxlength="1024" required>
+        <button type="submit">Sign in</button>
+      </form>
+    </div></section>
+  {{else if eq .Mode "admin"}}
+    {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+    <div class="admin-heading"><p><strong>{{.Count}}</strong> stored pastes &middot; <strong>{{.Bytes}}</strong> quota bytes used</p><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="secondary" type="submit">Sign out</button></form></div>
+    <section><div class="section-title"><h1>BRANDING &amp; LIMITS</h1><p>Changes apply immediately to both web and TCP uploads.</p></div><div class="panel">
+      <form method="post" action="/admin/settings">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <h2>Make it yours</h2>
+        <label for="name">Site name</label><input id="name" name="name" value="{{.Settings.Name}}" maxlength="80" required>
+        <label for="welcome">Welcome text</label><textarea id="welcome" name="welcome" rows="2" maxlength="500">{{.Settings.Welcome}}</textarea>
+        <label for="accent">Accent colour</label><input id="accent" type="color" name="accent" value="{{.Settings.Accent}}" required>
+        <h2 class="subheading">Upload protection</h2>
+        <label class="checkbox"><input type="checkbox" name="uploads_enabled" {{if .Settings.UploadsEnabled}}checked{{end}}> Allow new uploads</label>
+        <div class="grid">
+          <label>Maximum paste size (bytes)<input type="number" name="max_paste_bytes" value="{{.Settings.MaxPasteBytes}}" min="1" max="16777216" required></label>
+          <label>Total storage quota (encoded paste bytes)<input type="number" name="max_storage_bytes" value="{{.Settings.MaxStorageBytes}}" min="1" max="1099511627776" required></label>
+          <label>Maximum stored pastes<input type="number" name="max_pastes" value="{{.Settings.MaxPastes}}" min="1" max="100000" required></label>
+          <label>Expiry for new pastes (hours)<input type="number" name="expiry_hours" value="{{.Settings.ExpiryHours}}" min="1" max="8760" required></label>
+          <label>Uploads per minute per IP<input type="number" name="uploads_per_minute" value="{{.Settings.UploadsPerMinute}}" min="1" max="1000" required></label>
+        </div>
+        <p class="muted">Expiry changes affect new pastes only. Lowering a quota does not delete existing pastes; new uploads are blocked until usage fits. Limits count attempted uploads and are shared across HTTP and TCP.</p>
+        <button type="submit">Save settings</button>
+      </form>
+    </div></section>
+    <section><div class="section-title"><h2>PASTES</h2><p>Newest first. 50 per page.<br>Deletion is permanent.</p></div><div class="panel">
+      <div class="table-wrap"><table><thead><tr><th>Paste</th><th>Bytes</th><th>Expires (UTC)</th><th>Moderation</th></tr></thead><tbody>
+      {{range .Pastes}}<tr><td><a href="/{{.ID}}"><code>{{.ID}}</code></a></td><td>{{.Size}}</td><td>{{.Expires.Format "02 Jan 2006 15:04"}}</td><td><form method="post" action="/admin/delete/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit" aria-label="Permanently delete paste {{.ID}}">Delete</button></form></td></tr>
+      {{else}}<tr><td colspan="4">No pastes stored yet.</td></tr>{{end}}
+      </tbody></table></div>
+      <div class="pagination">{{if gt .Page 0}}<a href="/admin?page={{.PrevPage}}">Previous</a>{{end}}{{if .HasNext}}<a href="/admin?page={{.NextPage}}">Next</a>{{end}}</div>
+    </div></section>
+    <section><div class="section-title"><h2>ACCOUNT</h2></div><div class="panel">
+      <h2>Change password</h2><p>Changing your password signs out all active admin sessions.</p>
+      <form method="post" action="/admin/password">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="current_password">Current password</label><input id="current_password" name="current_password" type="password" autocomplete="current-password" maxlength="1024" required>
+        <label for="new_password">New password (at least 14 bytes)</label><input id="new_password" name="password" type="password" autocomplete="new-password" minlength="14" maxlength="1024" required>
+        <label for="confirm_password">Confirm new password</label><input id="confirm_password" name="confirm" type="password" autocomplete="new-password" minlength="14" maxlength="1024" required>
+        <button type="submit">Change password</button>
+      </form>
+    </div></section>
+  {{end}}
+  </main>
+  <footer>{{.Settings.Name}} &middot; Small pastes. Simple sharing. <span>No public paste directory.</span></footer>
+</body>
+</html>

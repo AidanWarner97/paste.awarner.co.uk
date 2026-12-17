@@ -1,0 +1,40 @@
+# Put these server blocks in your existing nginx configuration.
+# Obtain certificates separately and adjust their paths.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name paste.awarner.co.uk;
+    return 301 https://paste.awarner.co.uk$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name paste.awarner.co.uk;
+    ssl_certificate /etc/letsencrypt/live/paste.awarner.co.uk/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/paste.awarner.co.uk/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # URL-encoded text can occupy three times its decoded size.
+    # This allows the application's maximum configurable 16 MiB paste.
+    # Lower this if you will keep a smaller paste limit.
+    client_max_body_size 49m;
+    client_body_timeout 30s;
+    client_header_timeout 10s;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # Overwrite incoming forwarding headers at this internet-facing proxy.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 35s;
+        proxy_read_timeout 45s;
+    }
+
+    # Recommended: additionally restrict /admin to your VPN or trusted IPs.
+    # Do that within a separate location with the same proxy settings.
+}
