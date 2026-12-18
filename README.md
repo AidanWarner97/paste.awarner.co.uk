@@ -211,6 +211,7 @@ arbitrary TCP ports; point a DNS-only hostname at your server if necessary.
 | `HTTP_ADDR` | `127.0.0.1:8080` | Private web listener |
 | `TCP_ADDR` | `:9999` | Netcat listener; instructions use this port |
 | `DB_DSN` | required | MariaDB DSN, containing database credentials |
+| `API_TOKEN` | empty | Optional 64-character lowercase hex management API bearer token |
 | `TRUSTED_PROXIES` | empty | Comma-separated CIDRs allowed to supply X-Forwarded-For |
 | `MAX_CONNECTIONS` | `64` | Per-listener connection cap, 1-1024 |
 | `IDLE_TIMEOUT` | `3s` | TCP idle completion timeout, 1s-30s |
@@ -227,6 +228,38 @@ TCP uses the socket peer IP, with **no** PROXY protocol support. A TCP proxy
 that hides clients makes them share one rate limit. Users behind NAT also share
 a limit. IPv6 addresses are counted individually; rotating IPv6 addresses or
 distributed clients can bypass per-IP limits.
+
+## Dashboard management API
+
+The management API is disabled until `APASTE_API_TOKEN` is configured on the
+aPaste server. Generate a unique token with `openssl rand -hex 32`, store it
+in the root-only `/etc/apaste.env`, and restart aPaste. Set the same token as
+`APASTE_API_TOKEN` and `APASTE_API_URL=https://paste.awarner.co.uk` in the
+dashboard server's protected `.env`. The dashboard calls aPaste over HTTPS
+server-to-server; it does not connect to MariaDB. Never put the token in
+browser code, URLs, source control or proxy access logs. To rotate it, update
+both servers and restart aPaste. Restrict `/api/v1/` at the reverse proxy to
+the dashboard server's IP where practical.
+
+Requests require `Authorization: Bearer <token>` over HTTPS. Browser-origin
+requests are rejected; there is no CORS access. Invalid authentication attempts
+are rate-limited per IP. The token grants full management access, so protect
+it like an administrator password.
+
+| Method and route | Response |
+| --- | --- |
+| `GET /api/v1/status` | Status, paste count, quota bytes and upload state |
+| `GET /api/v1/pastes?page=0` | Newest-first metadata, 50 per page; no paste bodies |
+| `GET /api/v1/pastes/<id>` | Paste metadata and text |
+| `GET /api/v1/pastes/<id>/text` | Paste body as plain UTF-8 text |
+| `DELETE /api/v1/pastes/<id>` | Delete paste; HTTP 204 |
+| `GET /api/v1/settings` | Branding and upload limit settings |
+| `PUT /api/v1/settings` | Replace **all** settings with the JSON object returned by GET |
+
+JSON errors contain an `error` string. Settings writes retain the same
+validation and restrictions as the admin portal. Existing public upload and
+raw endpoints remain unchanged. Set `DASHBOARD_ALLOW_WRITES=true` on the
+dashboard to enable its delete and settings controls.
 
 ## Protection and operational limits
 

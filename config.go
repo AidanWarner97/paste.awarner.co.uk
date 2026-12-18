@@ -20,10 +20,10 @@ import (
 )
 
 type config struct {
-	PublicURL, HTTPAddr, TCPAddr, DatabaseDSN string
-	TrustedProxies                            []netip.Prefix
-	MaxConnections                            int
-	IdleTimeout, UploadTimeout                time.Duration
+	PublicURL, HTTPAddr, TCPAddr, DatabaseDSN, APIToken string
+	TrustedProxies                                      []netip.Prefix
+	MaxConnections                                      int
+	IdleTimeout, UploadTimeout                          time.Duration
 }
 
 func env(key, fallback string) string {
@@ -38,6 +38,7 @@ func loadConfig() (config, error) {
 		PublicURL: strings.TrimRight(env("PUBLIC_URL", "https://paste.awarner.co.uk"), "/"),
 		HTTPAddr:  env("HTTP_ADDR", "127.0.0.1:8080"), TCPAddr: env("TCP_ADDR", ":9999"),
 		DatabaseDSN: env("DB_DSN", ""),
+		APIToken:    env("API_TOKEN", ""),
 	}
 	u, err := url.Parse(c.PublicURL)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
@@ -48,6 +49,9 @@ func loadConfig() (config, error) {
 	}
 	if c.DatabaseDSN == "" {
 		return c, errors.New("APASTE_DB_DSN is required")
+	}
+	if c.APIToken != "" && !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(c.APIToken) {
+		return c, errors.New("APASTE_API_TOKEN must be 64 lowercase hexadecimal characters generated using a cryptographically secure random source")
 	}
 	c.MaxConnections, err = strconv.Atoi(env("MAX_CONNECTIONS", "64"))
 	if err != nil || c.MaxConnections < 1 || c.MaxConnections > 1024 {

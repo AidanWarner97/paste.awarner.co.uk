@@ -4,3 +4,4 @@
 *.test
 apaste
 *_test*
+!/api_test.go

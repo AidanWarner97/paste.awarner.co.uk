@@ -29,18 +29,19 @@ type session struct {
 }
 
 type app struct {
-	cfg        config
-	store      pasteStore
-	templates  *template.Template
-	uploads    limiter
-	logins     limiter
-	setups     limiter
-	passwords  limiter
-	authSlots  chan struct{}
-	mu         sync.Mutex
-	authMu     sync.Mutex
-	sessions   map[string]session
-	setupToken string
+	cfg         config
+	store       pasteStore
+	templates   *template.Template
+	uploads     limiter
+	logins      limiter
+	setups      limiter
+	passwords   limiter
+	apiAttempts limiter
+	authSlots   chan struct{}
+	mu          sync.Mutex
+	authMu      sync.Mutex
+	sessions    map[string]session
+	setupToken  string
 }
 
 func newApp(c config, s pasteStore) (*app, error) {
@@ -158,6 +159,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("POST /admin/delete/{id}", a.deletePaste)
 	mux.HandleFunc("POST /admin/logout", a.logout)
 	mux.HandleFunc("POST /admin/password", a.changePassword)
+	mux.Handle("/api/v1/", a.apiHandler())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
