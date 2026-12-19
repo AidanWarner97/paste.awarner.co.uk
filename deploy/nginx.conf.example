@@ -35,6 +35,6 @@ server {
         proxy_read_timeout 45s;
     }
 
-    # Recommended: additionally restrict /admin to your VPN or trusted IPs.
+    # Recommended: restrict /api/v1/ to the dashboard server's IP.
     # Do that within a separate location with the same proxy settings.
 }

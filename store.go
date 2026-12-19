@@ -26,7 +26,4 @@ type pasteStore interface {
 	delete(string) error
 	cleanup(time.Time) error
 	listPastes(int) ([]paste, int, int64, error)
-	adminPassword() (string, error)
-	createAdmin(string) error
-	changeAdmin(string, string) (bool, error)
 }

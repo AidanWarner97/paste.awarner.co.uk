@@ -36,8 +36,7 @@ button, .button { display: inline-block; border: 1px solid transparent; backgrou
 button:hover, .button:hover { filter: brightness(1.1); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .secondary { background: var(--panel-dark); color: var(--text); border-color: var(--line); }
-.danger { background: #f38ba8; color: #11111b; padding: .35rem .7rem; }
-.form-footer, .toolbar, .admin-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.form-footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .form-footer span, .muted, footer { font-size: .85rem; color: var(--muted); }
 .form-footer button { margin-left: auto; }
 pre { background: var(--panel-dark); border: 1px solid var(--line); border-radius: .35rem; padding: 1rem; overflow: auto; max-width: 100%; }
@@ -52,16 +51,6 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .full-page .paste { max-height: none; }
 .warning { border-left: 3px solid #f9e2af; padding: .8rem 1rem; background: var(--panel-dark); font-size: .9rem; }
 .notice { border: 1px solid #a6e3a1; padding: 1rem; border-radius: .35rem; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; }
-.subheading { border-top: 1px solid var(--line); padding-top: 1.3rem; margin-top: 1.5rem; }
-.checkbox { display: flex; align-items: center; gap: .6rem; margin: 1rem 0; }
-.checkbox input { accent-color: var(--accent); width: 1.1rem; height: 1.1rem; }
-.admin-heading { margin-bottom: 1.5rem; }
-.admin-heading p { margin: 0; }
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: .85rem; text-align: left; }
-th, td { padding: .7rem .4rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
-.pagination { display: flex; gap: 1.5rem; margin-top: 1rem; }
 footer { border-top: 1px solid var(--line); text-align: center; padding: 1.5rem 1rem; }
 footer span { display: block; margin-top: .2rem; }
 @media (max-width: 800px) {
@@ -72,7 +61,6 @@ footer span { display: block; margin-top: .2rem; }
   .section-title h1, .section-title h2 { padding: .7rem; font-size: 1.1rem; }
 }
 @media (max-width: 480px) {
-  .grid { grid-template-columns: 1fr; }
   nav { gap: .3rem; }
   nav a { padding: .35rem .45rem; font-size: .8rem; }
 }

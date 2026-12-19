@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,20 +24,8 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) == 2 && os.Args[1] == "hash-password" {
-		input, err := io.ReadAll(io.LimitReader(os.Stdin, 1026))
-		if err != nil {
-			return err
-		}
-		hash, err := passwordHash(strings.TrimSuffix(strings.TrimSuffix(string(input), "\n"), "\r"))
-		if err != nil {
-			return err
-		}
-		fmt.Println(hash)
-		return nil
-	}
 	if len(os.Args) != 1 && (len(os.Args) != 3 || os.Args[1] != "import-files") {
-		return errors.New("usage: apaste [hash-password | import-files DATA_DIR]")
+		return errors.New("usage: apaste [import-files DATA_DIR]")
 	}
 	c, err := loadConfig()
 	if err != nil {
@@ -109,8 +96,8 @@ func run() error {
 		}
 	})
 	slog.Info("apaste ready", "http", httpListener.Addr(), "tcp", tcpListener.Addr(), "public_url", c.PublicURL)
-	if strings.HasPrefix(c.PublicURL, "http://") {
-		slog.Warn("HTTP public URL: admin cookies are not Secure; use HTTPS in production")
+	if c.APIToken == "" {
+		slog.Warn("management API disabled: configure APASTE_API_TOKEN to manage aPaste")
 	}
 	select {
 	case <-ctx.Done():

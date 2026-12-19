@@ -50,12 +50,6 @@ func (s *apiTestStore) listPastes(page int) ([]paste, int, int64, error) {
 	}
 	return items, len(items), 0, nil
 }
-func (s *apiTestStore) adminPassword() (string, error) { return "", nil }
-func (s *apiTestStore) createAdmin(string) error       { return nil }
-func (s *apiTestStore) changeAdmin(string, string) (bool, error) {
-	return true, nil
-}
-
 func newAPITestApp(t *testing.T) *app {
 	t.Helper()
 	a, err := newApp(config{PublicURL: "https://paste.example", TCPAddr: ":9999"}, &apiTestStore{cfg: defaultSettings(), pastes: make(map[string]paste)})
@@ -171,8 +165,34 @@ func TestManagementTokenConfiguration(t *testing.T) {
 	if _, err := loadConfig(); err == nil {
 		t.Fatal("weak API token accepted")
 	}
+
 	t.Setenv("APASTE_API_TOKEN", strings.Repeat("a", 64))
 	if _, err := loadConfig(); err != nil {
 		t.Fatalf("valid API token rejected: %v", err)
 	}
+}
+
+func TestAdminPortalRemoved(t *testing.T) {
+	a := newAPITestApp(t)
+	a.cfg.APIToken = strings.Repeat("a", 64)
+	w := apiRequest(a, "GET", "/", "", "", "")
+	apiWantStatus(t, w, 200)
+	if strings.Contains(w.Body.String(), "/admin") {
+		t.Fatal("public page links to removed admin portal")
+	}
+	a.store.(*apiTestStore).pastes["adminA"] = paste{ID: "adminA", Text: "public paste", Created: time.Now(), Expires: time.Now().Add(time.Hour)}
+	w = apiRequest(a, "GET", "/adminA", "", "", "")
+	apiWantStatus(t, w, 200)
+	if !strings.Contains(w.Body.String(), "public paste") || strings.Contains(w.Body.String(), "/admin\"") {
+		t.Fatal("themed paste is unavailable or links to removed admin portal")
+	}
+	for _, path := range []string{"/admin", "/admin/login", "/admin/setup", "/admin/settings", "/admin/delete/aBc123", "/admin/logout", "/admin/password"} {
+		for _, method := range []string{"GET", "POST"} {
+			w := apiRequest(a, method, path, "", "", "")
+			if w.Code != 404 && w.Code != 405 {
+				t.Errorf("%s %s: got %d, want 404 or 405", method, path, w.Code)
+			}
+		}
+	}
+	apiWantStatus(t, apiRequest(a, "GET", "/api/v1/status", "", a.cfg.APIToken, ""), 200)
 }

@@ -60,7 +60,6 @@ func openDatabase(dsn string) (*databaseStore, error) {
 	}
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS apaste_settings (id TINYINT PRIMARY KEY, data TEXT NOT NULL, migrated BOOLEAN NOT NULL DEFAULT FALSE) ENGINE=InnoDB`,
-		`CREATE TABLE IF NOT EXISTS apaste_admin (id TINYINT PRIMARY KEY, password_hash VARCHAR(255) NOT NULL) ENGINE=InnoDB`,
 		`CREATE TABLE IF NOT EXISTS apaste_pastes (id VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, created_ns BIGINT NOT NULL, expires_ns BIGINT NOT NULL, size_bytes BIGINT NOT NULL, quota_bytes BIGINT NOT NULL, body LONGBLOB NOT NULL, INDEX (expires_ns), INDEX (created_ns)) ENGINE=InnoDB`,
 	}
 	for _, statement := range statements {
@@ -237,27 +236,4 @@ func (s *databaseStore) listPastes(page int) ([]paste, int, int64, error) {
 		items = append(items, p)
 	}
 	return items, count, size, rows.Err()
-}
-
-func (s *databaseStore) adminPassword() (string, error) {
-	var hash string
-	err := s.db.QueryRow(`SELECT password_hash FROM apaste_admin WHERE id=1`).Scan(&hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return hash, err
-}
-
-func (s *databaseStore) createAdmin(hash string) error {
-	_, err := s.db.Exec(`INSERT INTO apaste_admin (id, password_hash) VALUES (1,?)`, hash)
-	return err
-}
-
-func (s *databaseStore) changeAdmin(old, next string) (bool, error) {
-	result, err := s.db.Exec(`UPDATE apaste_admin SET password_hash=? WHERE id=1 AND BINARY password_hash=BINARY ?`, next, old)
-	if err != nil {
-		return false, err
-	}
-	n, err := result.RowsAffected()
-	return n == 1, err
 }

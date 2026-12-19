@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"embed"
 	"errors"
 	"fmt"
@@ -14,34 +13,19 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
 //go:embed web/*
 var assets embed.FS
 
-type session struct {
-	CSRF    string
-	Expires time.Time
-}
-
 type app struct {
 	cfg         config
 	store       pasteStore
 	templates   *template.Template
 	uploads     limiter
-	logins      limiter
-	setups      limiter
-	passwords   limiter
 	apiAttempts limiter
-	authSlots   chan struct{}
-	mu          sync.Mutex
-	authMu      sync.Mutex
-	sessions    map[string]session
-	setupToken  string
 }
 
 func newApp(c config, s pasteStore) (*app, error) {
@@ -49,32 +33,15 @@ func newApp(c config, s pasteStore) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &app{cfg: c, store: s, templates: t, authSlots: make(chan struct{}, 2), sessions: make(map[string]session)}
-	hash, err := s.adminPassword()
-	if err != nil {
-		return nil, fmt.Errorf("read administrator: %w", err)
-	}
-	if hash == "" {
-		a.setupToken, err = randomHex(32)
-		if err != nil {
-			return nil, err
-		}
-		slog.Warn("initial admin setup required; token is sensitive", "setup_token", a.setupToken)
-	} else if err := validateHash(hash); err != nil {
-		return nil, fmt.Errorf("invalid stored administrator password hash: %w", err)
-	}
-	return a, nil
+
+	return &app{cfg: c, store: s, templates: t}, nil
 }
 
 type pageData struct {
-	Mode, CSRF, Text, ID, Command, Notice string
-	Settings                              settings
-	Paste                                 paste
-	Pastes                                []paste
-	Count, Page, NextPage, PrevPage       int
-	Bytes                                 int64
-	HasNext                               bool
-	FullPage                              bool
+	Mode, Command string
+	Settings      settings
+	Paste         paste
+	FullPage      bool
 }
 
 func (a *app) render(w http.ResponseWriter, r *http.Request, data pageData) {
@@ -139,26 +106,6 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("GET /p/{id}", a.viewPaste)
 	mux.HandleFunc("GET /raw/{id}", a.rawPaste)
 	mux.HandleFunc("GET /{id}", a.viewPaste)
-	mux.HandleFunc("GET /admin/login", func(w http.ResponseWriter, r *http.Request) {
-		hash, err := a.store.adminPassword()
-		if err != nil {
-			a.fail(w, r, err)
-			return
-		}
-		if hash == "" {
-			http.Redirect(w, r, "/admin/setup", http.StatusSeeOther)
-			return
-		}
-		a.render(w, r, pageData{Mode: "login"})
-	})
-	mux.HandleFunc("POST /admin/login", a.login)
-	mux.HandleFunc("GET /admin/setup", a.setupPage)
-	mux.HandleFunc("POST /admin/setup", a.setup)
-	mux.HandleFunc("GET /admin", a.admin)
-	mux.HandleFunc("POST /admin/settings", a.saveSettings)
-	mux.HandleFunc("POST /admin/delete/{id}", a.deletePaste)
-	mux.HandleFunc("POST /admin/logout", a.logout)
-	mux.HandleFunc("POST /admin/password", a.changePassword)
 	mux.Handle("/api/v1/", a.apiHandler())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -293,319 +240,4 @@ func (a *app) viewPaste(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		a.render(w, r, pageData{Mode: "paste", Paste: p, FullPage: r.URL.Query().Get("full") == "1"})
 	}
-}
-
-func (a *app) login(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != a.cfg.PublicURL {
-		http.Error(w, "Invalid form origin.", 403)
-		return
-	}
-	if !a.logins.allow(a.cfg.clientIP(r), 5, 15*time.Minute) {
-		w.Header().Set("Retry-After", "900")
-		http.Error(w, "Too many login attempts. Try again in 15 minutes.", 429)
-		return
-	}
-	select {
-	case a.authSlots <- struct{}{}:
-		defer func() { <-a.authSlots }()
-	default:
-		http.Error(w, "Login is busy. Try again shortly.", 503)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if err := r.ParseForm(); err != nil {
-		a.bodyError(w, r, err)
-		return
-	}
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
-	hash, err := a.store.adminPassword()
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if hash == "" || !checkPassword(hash, r.PostForm.Get("password")) {
-		slog.Warn("admin login rejected")
-		http.Error(w, "Invalid password.", 401)
-		return
-	}
-	token, err := randomHex(32)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	csrf, err := randomHex(32)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	a.mu.Lock()
-	for key, sess := range a.sessions {
-		if !time.Now().Before(sess.Expires) {
-			delete(a.sessions, key)
-		}
-	}
-	if old, err := r.Cookie("apaste_session"); err == nil {
-		delete(a.sessions, old.Value)
-	}
-	if len(a.sessions) >= 128 {
-		a.mu.Unlock()
-		http.Error(w, "Admin session limit reached.", 503)
-		return
-	}
-	a.sessions[token] = session{CSRF: csrf, Expires: time.Now().Add(8 * time.Hour)}
-	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "apaste_session", Value: token, Path: "/admin", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.PublicURL, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 8 * 3600})
-	slog.Info("admin signed in")
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
-}
-
-func (a *app) setupPage(w http.ResponseWriter, r *http.Request) {
-	hash, err := a.store.adminPassword()
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if hash != "" {
-		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
-		return
-	}
-	a.render(w, r, pageData{Mode: "setup"})
-}
-
-func (a *app) setup(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != a.cfg.PublicURL {
-		http.Error(w, "Invalid form origin.", 403)
-		return
-	}
-	if !a.setups.allow(a.cfg.clientIP(r), 5, 15*time.Minute) {
-		w.Header().Set("Retry-After", "900")
-		http.Error(w, "Too many attempts. Try again in 15 minutes.", 429)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if err := r.ParseForm(); err != nil {
-		a.bodyError(w, r, err)
-		return
-	}
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
-	existing, err := a.store.adminPassword()
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if existing != "" {
-		http.Error(w, "Administrator is already configured.", 409)
-		return
-	}
-	if a.setupToken == "" || subtle.ConstantTimeCompare([]byte(a.setupToken), []byte(r.PostForm.Get("token"))) != 1 {
-		http.Error(w, "Invalid setup token.", 403)
-		return
-	}
-	password := r.PostForm.Get("password")
-	if password != r.PostForm.Get("confirm") {
-		http.Error(w, "Passwords do not match.", 400)
-		return
-	}
-	hash, err := passwordHash(password)
-	if err != nil {
-		http.Error(w, err.Error(), 400)
-		return
-	}
-	if err := a.store.createAdmin(hash); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	a.setupToken = ""
-	slog.Info("initial administrator configured")
-	http.Redirect(w, r, "/admin/login?setup=done", http.StatusSeeOther)
-}
-
-func (a *app) changePassword(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.authorize(w, r); !ok {
-		return
-	}
-	if !a.passwords.allow(a.cfg.clientIP(r), 5, 15*time.Minute) {
-		w.Header().Set("Retry-After", "900")
-		http.Error(w, "Too many attempts. Try again in 15 minutes.", 429)
-		return
-	}
-	select {
-	case a.authSlots <- struct{}{}:
-		defer func() { <-a.authSlots }()
-	default:
-		http.Error(w, "Password change is busy. Try again shortly.", 503)
-		return
-	}
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
-	old, err := a.store.adminPassword()
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if !checkPassword(old, r.PostForm.Get("current_password")) {
-		http.Error(w, "Invalid current password.", 401)
-		return
-	}
-	password := r.PostForm.Get("password")
-	if password != r.PostForm.Get("confirm") {
-		http.Error(w, "Passwords do not match.", 400)
-		return
-	}
-	hash, err := passwordHash(password)
-	if err != nil {
-		http.Error(w, err.Error(), 400)
-		return
-	}
-	updated, err := a.store.changeAdmin(old, hash)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if !updated {
-		http.Error(w, "Administrator password changed; sign in again.", 409)
-		return
-	}
-	a.mu.Lock()
-	clear(a.sessions)
-	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "apaste_session", Path: "/admin", MaxAge: -1, HttpOnly: true, Secure: strings.HasPrefix(a.cfg.PublicURL, "https://"), SameSite: http.SameSiteStrictMode})
-	slog.Info("administrator password changed; sessions revoked")
-	http.Redirect(w, r, "/admin/login?password=changed", http.StatusSeeOther)
-}
-
-func (a *app) authorize(w http.ResponseWriter, r *http.Request) (session, bool) {
-	cookie, err := r.Cookie("apaste_session")
-	if err != nil {
-		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
-		return session{}, false
-	}
-	a.mu.Lock()
-	sess, ok := a.sessions[cookie.Value]
-	if ok && !time.Now().Before(sess.Expires) {
-		delete(a.sessions, cookie.Value)
-		ok = false
-	}
-	a.mu.Unlock()
-	if !ok {
-		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
-		return session{}, false
-	}
-	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 8192)
-		if err := r.ParseForm(); err != nil {
-			a.bodyError(w, r, err)
-			return session{}, false
-		}
-		if r.Header.Get("Origin") != a.cfg.PublicURL || subtle.ConstantTimeCompare([]byte(sess.CSRF), []byte(r.PostForm.Get("csrf"))) != 1 {
-			http.Error(w, "Invalid form token or origin. Reload the admin page.", 403)
-			return session{}, false
-		}
-	}
-	return sess, true
-}
-
-func (a *app) admin(w http.ResponseWriter, r *http.Request) {
-	sess, ok := a.authorize(w, r)
-	if !ok {
-		return
-	}
-	page := 0
-	if value := r.URL.Query().Get("page"); value != "" {
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 0 || n > 2000 {
-			http.Error(w, "Invalid page.", 400)
-			return
-		}
-		page = n
-	}
-	pastes, count, size, err := a.store.listPastes(page)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	notice := ""
-	switch r.URL.Query().Get("done") {
-	case "settings":
-		notice = "Settings saved."
-	case "delete":
-		notice = "Paste deleted."
-	}
-	a.render(w, r, pageData{Mode: "admin", CSRF: sess.CSRF, Pastes: pastes, Count: count, Bytes: size, Page: page, NextPage: page + 1, PrevPage: page - 1, HasNext: (page+1)*50 < count, Notice: notice})
-}
-
-func (a *app) saveSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.authorize(w, r); !ok {
-		return
-	}
-	s := settings{Name: r.PostForm.Get("name"), Welcome: r.PostForm.Get("welcome"), Accent: r.PostForm.Get("accent"), UploadsEnabled: r.PostForm.Get("uploads_enabled") == "on"}
-	fields := []struct {
-		name string
-		dest *int64
-	}{
-		{"max_paste_bytes", &s.MaxPasteBytes}, {"max_storage_bytes", &s.MaxStorageBytes},
-	}
-	for _, field := range fields {
-		n, err := strconv.ParseInt(r.PostForm.Get(field.name), 10, 64)
-		if err != nil {
-			http.Error(w, "Invalid number: "+field.name, 400)
-			return
-		}
-		*field.dest = n
-	}
-	intFields := []struct {
-		name string
-		dest *int
-	}{
-		{"max_pastes", &s.MaxPastes}, {"expiry_hours", &s.ExpiryHours}, {"uploads_per_minute", &s.UploadsPerMinute},
-	}
-	for _, field := range intFields {
-		n, err := strconv.Atoi(r.PostForm.Get(field.name))
-		if err != nil {
-			http.Error(w, "Invalid number: "+field.name, 400)
-			return
-		}
-		*field.dest = n
-	}
-	if err := a.store.saveSettings(s); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	slog.Info("admin updated settings")
-	http.Redirect(w, r, "/admin?done=settings", http.StatusSeeOther)
-}
-
-func (a *app) deletePaste(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.authorize(w, r); !ok {
-		return
-	}
-	id := r.PathValue("id")
-	if !idPattern.MatchString(id) {
-		http.NotFound(w, r)
-		return
-	}
-	if err := a.store.delete(id); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			http.NotFound(w, r)
-		} else {
-			a.fail(w, r, err)
-		}
-		return
-	}
-	slog.Info("admin deleted paste", "id", id)
-	http.Redirect(w, r, "/admin?done=delete", http.StatusSeeOther)
-}
-
-func (a *app) logout(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.authorize(w, r); !ok {
-		return
-	}
-	cookie, _ := r.Cookie("apaste_session")
-	a.mu.Lock()
-	delete(a.sessions, cookie.Value)
-	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "apaste_session", Path: "/admin", Value: "", MaxAge: -1, HttpOnly: true, Secure: strings.HasPrefix(a.cfg.PublicURL, "https://"), SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }

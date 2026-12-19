@@ -1,13 +1,12 @@
 # aPaste
 
 A native Go paste service for `cat file | nc host port`, with web uploads,
-a branded viewer, and password-protected administration. Inspired by termbin's
+a branded viewer, and dashboard management. Inspired by termbin's
 workflow; this is an independent implementation, not a wrapper around fiche.
 
 The UI follows the dark panels, blue accents and labelled sections of
 awarner.co.uk and tileimagegen.uk. Assets are embedded, with no external
-scripts, fonts or analytics. Paste content, settings and the admin password
-hash are stored in MariaDB.
+scripts, fonts or analytics. Paste content and settings are stored in MariaDB.
 
 ## Build and run locally
 
@@ -26,11 +25,9 @@ export APASTE_TCP_ADDR=127.0.0.1:9999
 ./apaste
 ```
 
-Open `http://localhost:8080/admin` to create the admin account using the
-one-time setup token shown in the server logs. The token is sensitive, changes
-on restart, and works only until an administrator is created. HTTP is for
-local development only. In production, set the public URL to HTTPS and use a
-reverse proxy before completing setup.
+The management API is disabled until `APASTE_API_TOKEN` is configured. See
+[Dashboard management API](#dashboard-management-api) to connect the
+dashboard. HTTP is for local development only; use HTTPS in production.
 
 ```sh
 printf 'Hello from the terminal!\n' | nc -N localhost 9999
@@ -59,7 +56,7 @@ empty pastes are rejected. Text is stored and served without adding a newline.
 | `/<id>?full=1` | Full-page themed view, with an exit button |
 | `/raw/<id>` | Explicit raw-text endpoint |
 | `/p/<id>` | Compatibility alias for the themed viewer |
-| `/admin` | Private paste list, deletion, branding and limits |
+| `/api/v1/` | Token-protected management API for the dashboard |
 | `/healthz` | Process liveness (not a disk-readiness check) |
 
 API uploads return HTTP 201, a `Location` header, and the share URL as plain
@@ -72,7 +69,7 @@ including through the raw endpoint.
 
 ## Controls
 
-In the admin portal, change:
+Through the dashboard or management API, change:
 
 - Site name, welcome text and accent colour.
 - Pause/resume all new uploads (existing links remain readable).
@@ -87,7 +84,7 @@ does not retroactively shrink/delete pastes or change their expiry. Expired
 pastes immediately stop being served and are removed from MariaDB at startup and
 every minute; quota can remain occupied until the next cleanup.
 
-MariaDB stores settings, paste content and administrator credentials. The
+MariaDB stores settings and paste content. The
 quota counts the equivalent bytes of the previous JSON paste representation
 (including metadata and escaping), not actual database table, index, binary-log,
 backup or filesystem usage. Set separate database/disk quotas and monitoring
@@ -163,8 +160,7 @@ transaction; a bad file rolls back the import. It does not modify or delete
 the old files. Expired pastes are imported and then cleaned up when the new
 service starts. The target must have no pastes, unchanged default settings,
 and no previous import. Importing again or into a populated database is
-refused. The old environment-based admin hash is not imported: use web setup
-to create the administrator in MariaDB.
+refused. The old environment-based admin hash is not imported.
 
 Configure your existing HTTPS reverse proxy using
 [the nginx example](deploy/nginx.conf.example). Then:
@@ -176,17 +172,9 @@ sudo -A systemctl status apaste --no-pager
 sudo -A journalctl -u apaste --no-pager -n 50
 ```
 
-Open `/admin` over HTTPS and enter the setup token from the journal, then set a
-new admin password. Restrict journal access; the token is a temporary secret.
-Once setup succeeds, the token cannot be reused, and a restart generates a new
-token only if no admin account exists.
-
-If you lose the admin password, stop aPaste, back up the database, and have a
-database administrator delete only its administrator row:
-`DELETE FROM apaste_admin WHERE id=1;`. Restart the service, retrieve the new
-setup token from its restricted logs and complete setup again. This resets the
-admin account, not pastes or branding. Never expose the setup page without
-HTTPS or share the token.
+The built-in admin portal has been removed. Configure the management API and
+dashboard before upgrading if you need continued access to management controls.
+Existing `apaste_admin` tables are left untouched but are no longer used.
 
 The [service unit](deploy/apaste.service) creates an isolated dynamic user,
 with a read-only system, restricted syscalls, no
@@ -233,9 +221,10 @@ distributed clients can bypass per-IP limits.
 
 The management API is disabled until `APASTE_API_TOKEN` is configured on the
 aPaste server. Generate a unique token with `openssl rand -hex 32`, store it
-in the root-only `/etc/apaste.env`, and restart aPaste. Set the same token as
-`APASTE_API_TOKEN` and `APASTE_API_URL=https://paste.awarner.co.uk` in the
-dashboard server's protected `.env`. The dashboard calls aPaste over HTTPS
+in the root-only `/etc/apaste.env`, and restart aPaste. Enter the same token and
+the HTTPS API origin in the dashboard's aPaste Settings, or configure
+`APASTE_API_TOKEN` and `APASTE_API_URL` in the dashboard server's protected
+environment. The dashboard calls aPaste over HTTPS
 server-to-server; it does not connect to MariaDB. Never put the token in
 browser code, URLs, source control or proxy access logs. To rotate it, update
 both servers and restart aPaste. Restrict `/api/v1/` at the reverse proxy to
@@ -257,37 +246,30 @@ it like an administrator password.
 | `PUT /api/v1/settings` | Replace **all** settings with the JSON object returned by GET |
 
 JSON errors contain an `error` string. Settings writes retain the same
-validation and restrictions as the admin portal. Existing public upload and
+validation and restrictions as the stored settings. Existing public upload and
 raw endpoints remain unchanged. Set `DASHBOARD_ALLOW_WRITES=true` on the
 dashboard to enable its delete and settings controls.
 
 ## Protection and operational limits
 
-- Admin passwords use salted PBKDF2-HMAC-SHA256 with 600,000 iterations.
-- First-run web setup requires the one-time token from server logs; protect
-  access to logs and complete setup over HTTPS. The token rotates on restart.
-- Login attempts are limited to 5 per IP per 15 minutes; password hashing
-  concurrency is capped. Sessions expire after 8 hours, are revoked on logout,
-  and disappear on restart. Cookies are HttpOnly, SameSite=Strict, and Secure
-  when the public URL uses HTTPS. There is one administrator, not user accounts.
-- Admin writes require a session CSRF token and exact canonical `Origin`.
-  Log in through the configured public URL, not a backend hostname.
-- Connection caps, request size/time limits, bounded rate-limit/session maps,
+- The management API uses a bearer token, rejects browser-origin requests and
+  rate-limits invalid authentication attempts. Secure dashboard authentication
+  and protect the API token; the token grants full management access.
+- Connection caps, request size/time limits, bounded rate-limit maps,
   storage/count quotas, escaped HTML, CSP and no-sniff headers reduce exposure.
-- Logs include paste IDs, sizes and admin events, not passwords, bodies or
+- Logs include paste IDs, sizes and management events, not tokens, bodies or
   source IPs. Your reverse proxy may log IPs/URLs; set its retention separately.
 - Netcat traffic is **unencrypted**. HTTPS does not encrypt port 9999.
 - Unlisted links are bearer links, not authentication. There is no encryption
   at rest, content scanning, DDoS protection, CAPTCHA or automatic abuse review.
   Public uploads can still host harmful/illegal content or exhaust resources.
   Monitor the service and filesystem, keep OS/Go patched, provide an abuse
-  contact in the welcome text, and delete reported content through the portal.
-- Put the admin portal behind a VPN or proxy IP allowlist for stronger
+  contact in the welcome text, and delete reported content through the dashboard.
+- Put the management API behind a VPN or proxy IP allowlist for stronger
   protection. Use firewall/provider limits for connection floods and restrict
   TCP access at the firewall if public ingestion is not appropriate.
 
-The administrator can change the password in the portal; this revokes active
-sessions. Rate limits and sessions are process-local and reset on restart.
+Rate limits are process-local and reset on restart.
 Run a single application instance; this is not a horizontally scaled platform.
 
 ## Validation

@@ -1,11 +1,7 @@
 package main
 
 import (
-	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -114,14 +110,6 @@ func (s settings) validate() error {
 	return nil
 }
 
-func randomHex(bytes int) (string, error) {
-	b := make([]byte, bytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
-}
-
 func randomPasteID() (string, error) {
 	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	var id [6]byte
@@ -134,41 +122,4 @@ func randomPasteID() (string, error) {
 		id[i] = alphabet[n.Int64()]
 	}
 	return string(id[:]), nil
-}
-
-func passwordHash(password string) (string, error) {
-	if len(password) < 14 || len(password) > 1024 {
-		return "", errors.New("admin password must be 14-1024 bytes")
-	}
-	salt, err := randomHex(16)
-	if err != nil {
-		return "", err
-	}
-	key, err := pbkdf2.Key(sha256.New, password, []byte(salt), 600000, 32)
-	if err != nil {
-		return "", err
-	}
-	return "pbkdf2-sha256$600000$" + salt + "$" + hex.EncodeToString(key), nil
-}
-
-func validateHash(hash string) error {
-	parts := strings.Split(hash, "$")
-	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" || parts[1] != "600000" || len(parts[2]) != 32 || len(parts[3]) != 64 {
-		return errors.New("generate a password hash with `apaste hash-password`")
-	}
-	for _, part := range parts[2:] {
-		if _, err := hex.DecodeString(part); err != nil {
-			return errors.New("invalid password hash encoding")
-		}
-	}
-	return nil
-}
-
-func checkPassword(hash, password string) bool {
-	if len(password) > 1024 || validateHash(hash) != nil {
-		return false
-	}
-	parts := strings.Split(hash, "$")
-	key, err := pbkdf2.Key(sha256.New, password, []byte(parts[2]), 600000, 32)
-	return err == nil && subtle.ConstantTimeCompare([]byte(hex.EncodeToString(key)), []byte(parts[3])) == 1
 }
